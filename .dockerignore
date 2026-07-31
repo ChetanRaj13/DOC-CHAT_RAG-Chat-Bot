@@ -1,0 +1,57 @@
+# ── .dockerignore ─────────────────────────────────────────────────────────────
+# Controls what gets sent to the Docker build context.
+# Without this, `docker build` would copy the entire project including venv/
+# (~500MB of installed packages) and data/ (runtime files) — making builds
+# slow and the image large.
+#
+# Rule of thumb: exclude anything that isn't needed to RUN the app.
+# The Dockerfile copies backend/ and frontend/ explicitly — everything else
+# should be excluded here.
+
+# ── Virtual environment ───────────────────────────────────────────────────────
+# Largest exclusion: pip installs happen inside the container from
+# requirements.txt, not from the host venv.
+venv/
+.venv/
+env/
+
+# ── Runtime data ─────────────────────────────────────────────────────────────
+# Mounted as volumes at runtime — not part of the image.
+data/
+
+# ── Python cache ─────────────────────────────────────────────────────────────
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# ── Test files ────────────────────────────────────────────────────────────────
+# Tests run on the host, not inside the container.
+tests/
+.pytest_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# ── Version control ───────────────────────────────────────────────────────────
+.git/
+.gitignore
+
+# ── Editor / OS cruft ────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# ── Secrets — belt-and-suspenders (never copy .env into the image) ────────────
+.env
+.env.*
+!.env.example
+
+# ── Build artifacts ───────────────────────────────────────────────────────────
+*.egg-info/
+dist/
+build/

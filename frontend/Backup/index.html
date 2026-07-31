@@ -1,0 +1,1744 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DocChat</title>
+
+  <!-- Inter font from Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- React + Babel via CDN (no build step) -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- Markdown rendering for assistant messages: marked parses the LLM's
+       markdown (bold, lists, etc.) into HTML; DOMPurify sanitizes that HTML
+       before it's injected via dangerouslySetInnerHTML, since the model's
+       output is derived from uploaded document text we don't fully control. -->
+  <script src="https://unpkg.com/marked@12/marked.min.js"></script>
+  <script src="https://unpkg.com/dompurify@3/dist/purify.min.js"></script>
+
+  <style>
+    /* ── Design tokens ────────────────────────────────────────────────── */
+    :root {
+      --bg:            #0D1117;
+      --surface1:      #161B22;
+      --surface2:      #1F2630;
+      --border:        #2A3342;
+      --text-primary:  #F0F8FC;
+      --text-secondary:#BB949E;
+      --primary:       #6C5CE7;
+      --primary-light: #A29BFE;
+      --accent:        #00D4FF;
+      --success:       #2ECC71;
+      --warning:       #F1C40F;
+      --danger:        #FF5252;
+      --radius:        12px;
+      --radius-sm:     8px;
+      --sidebar-width: 260px;
+    }
+
+    /* ── Reset ────────────────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #root { height: 100%; overflow: hidden; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text-primary);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    button { cursor: pointer; border: none; background: none; font-family: inherit; }
+    input, textarea { font-family: inherit; }
+
+    /* ── Layout ───────────────────────────────────────────────────────── */
+    .app {
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* ── Sidebar ──────────────────────────────────────────────────────── */
+    .sidebar {
+      width: var(--sidebar-width);
+      min-width: var(--sidebar-width);
+      background: var(--surface1);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .sidebar-header {
+      padding: 20px 16px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .logo-icon {
+      width: 32px; height: 32px;
+      background: linear-gradient(135deg, var(--primary), var(--accent));
+      border-radius: var(--radius-sm);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 16px;
+      box-shadow: 0 0 16px rgba(108,92,231,0.4);
+    }
+
+    .logo-text {
+      font-size: 18px;
+      font-weight: 700;
+      background: linear-gradient(135deg, var(--text-primary), var(--primary-light));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .btn-new-chat {
+      width: 100%;
+      padding: 10px 14px;
+      background: linear-gradient(135deg, var(--primary), #8B7CF6);
+      color: #fff;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: opacity 0.15s, transform 0.1s;
+      box-shadow: 0 4px 16px rgba(108,92,231,0.35);
+    }
+    .btn-new-chat:hover { opacity: 0.9; transform: translateY(-1px); }
+    .btn-new-chat:active { transform: translateY(0); }
+
+    /* ── Sidebar nav ──────────────────────────────────────────────────── */
+    .sidebar-nav {
+      padding: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 10px;
+      border-radius: var(--radius-sm);
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-weight: 500;
+      transition: background 0.12s, color 0.12s;
+      cursor: pointer;
+    }
+    .nav-item:hover { background: var(--surface2); color: var(--text-primary); }
+    .nav-item.active {
+      background: rgba(108,92,231,0.15);
+      color: var(--primary-light);
+    }
+    .nav-item svg { flex-shrink: 0; opacity: 0.8; }
+
+    /* ── Document section ─────────────────────────────────────────────── */
+    .sidebar-docs {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 8px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--border) transparent;
+    }
+    .sidebar-docs::-webkit-scrollbar { width: 4px; }
+    .sidebar-docs::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    .section-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-secondary);
+      padding: 0 8px 6px;
+    }
+
+    /* ── Upload zone ──────────────────────────────────────────────────── */
+    .upload-zone {
+      margin: 8px 0;
+      border: 1.5px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 16px 12px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+      position: relative;
+    }
+    .upload-zone:hover,
+    .upload-zone.drag-over {
+      border-color: var(--primary);
+      background: rgba(108,92,231,0.06);
+    }
+    .upload-zone input[type="file"] {
+      position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%;
+    }
+    .upload-icon {
+      font-size: 22px;
+      margin-bottom: 6px;
+      display: block;
+    }
+    .upload-text {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.4;
+    }
+    .upload-text strong { color: var(--primary-light); }
+    .upload-hint {
+      font-size: 11px;
+      color: var(--text-secondary);
+      opacity: 0.7;
+      margin-top: 4px;
+    }
+
+    /* ── Upload progress ──────────────────────────────────────────────── */
+    .upload-progress {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px;
+      margin: 6px 0;
+    }
+    .upload-progress-filename {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-primary);
+      margin-bottom: 8px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .upload-stages {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .upload-stage {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      transition: color 0.2s;
+    }
+    .upload-stage.done { color: var(--success); }
+    .upload-stage.active { color: var(--primary-light); }
+    .stage-dot {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      background: var(--border);
+      flex-shrink: 0;
+      transition: background 0.2s;
+    }
+    .upload-stage.done .stage-dot { background: var(--success); }
+    .upload-stage.active .stage-dot {
+      background: var(--primary);
+      box-shadow: 0 0 6px var(--primary);
+      animation: pulse 1s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+
+    /* ── Document card ────────────────────────────────────────────────── */
+    .doc-card {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 10px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: background 0.12s;
+      position: relative;
+      border: 1px solid transparent;
+    }
+    .doc-card:hover { background: var(--surface2); }
+    .doc-card.selected {
+      background: rgba(108,92,231,0.12);
+      border-color: rgba(108,92,231,0.3);
+    }
+
+    .doc-badge {
+      width: 32px; height: 38px;
+      border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      flex-shrink: 0;
+    }
+    .doc-badge.pdf  { background: rgba(255,82,82,0.15);  color: #FF5252; border: 1px solid rgba(255,82,82,0.25); }
+    .doc-badge.docx { background: rgba(0,212,255,0.12);  color: #00D4FF; border: 1px solid rgba(0,212,255,0.2); }
+
+    .doc-info { flex: 1; min-width: 0; }
+    .doc-name {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .doc-meta {
+      font-size: 11px;
+      color: var(--text-secondary);
+      margin-top: 1px;
+    }
+
+    .doc-status {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .status-dot {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+    }
+    .status-dot.ready   { background: var(--success); box-shadow: 0 0 6px var(--success); }
+    .status-dot.failed  { background: var(--danger); }
+    .status-dot.pending { background: var(--warning); animation: pulse 1s infinite; }
+
+    .doc-delete {
+      width: 24px; height: 24px;
+      border-radius: 4px;
+      color: var(--text-secondary);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 13px;
+      opacity: 0;
+      transition: opacity 0.12s, background 0.12s, color 0.12s;
+    }
+    .doc-card:hover .doc-delete { opacity: 1; }
+    .doc-delete:hover { background: rgba(255,82,82,0.15); color: var(--danger); }
+
+    .no-docs {
+      text-align: center;
+      padding: 20px 8px;
+      color: var(--text-secondary);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    /* ── Storage bar ──────────────────────────────────────────────────── */
+    .storage-bar {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+    }
+    .storage-label {
+      display: flex; justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+    }
+    .storage-track {
+      height: 3px;
+      background: var(--border);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    .storage-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--primary), var(--accent));
+      border-radius: 2px;
+      transition: width 0.4s ease;
+    }
+
+    /* ── Main area ────────────────────────────────────────────────────── */
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: var(--bg);
+    }
+
+    /* ── Top bar ──────────────────────────────────────────────────────── */
+    .topbar {
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .topbar-left { display: flex; flex-direction: column; gap: 2px; }
+    .topbar-title { font-size: 20px; font-weight: 700; }
+    .topbar-sub { font-size: 12px; color: var(--text-secondary); }
+
+    .topbar-right { display: flex; align-items: center; gap: 8px; }
+
+    .filter-chip {
+      padding: 5px 12px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 500;
+      background: rgba(108,92,231,0.15);
+      color: var(--primary-light);
+      border: 1px solid rgba(108,92,231,0.3);
+      display: flex; align-items: center; gap: 5px;
+    }
+    .filter-chip .clear {
+      opacity: 0.7;
+      cursor: pointer;
+      font-size: 14px;
+      line-height: 1;
+    }
+    .filter-chip .clear:hover { opacity: 1; }
+
+    .btn-share {
+      display: flex; align-items: center; gap: 6px;
+      padding: 6px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface2);
+      color: var(--text-primary);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-share:hover { border-color: var(--primary-light); color: var(--primary-light); }
+
+    /* ── Recent Chats / Starred list ──────────────────────────────────── */
+    .session-list { flex: 1; overflow-y: auto; padding: 16px 24px; }
+    .session-list-empty {
+      flex: 1;
+      display: flex; align-items: center; justify-content: center;
+      color: var(--text-secondary);
+      font-size: 14px;
+      text-align: center;
+      padding: 40px;
+    }
+    .session-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 16px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      margin-bottom: 8px;
+      cursor: pointer;
+      background: var(--surface1);
+      transition: border-color 0.15s ease;
+    }
+    .session-row:hover { border-color: var(--primary-light); }
+    .session-row-title { font-size: 14px; font-weight: 600; margin-bottom: 2px; }
+    .session-row-meta { font-size: 12px; color: var(--text-secondary); }
+    .session-shared-badge { color: var(--accent); }
+    .session-star-btn {
+      background: none; border: none; cursor: pointer;
+      color: var(--text-secondary);
+      padding: 4px;
+      flex-shrink: 0;
+    }
+    .session-star-btn:hover { color: var(--warning); }
+    .session-star-btn.starred { color: var(--warning); }
+    .session-star-btn.starred svg { fill: var(--warning); }
+
+    /* ── Settings ──────────────────────────────────────────────────────── */
+    .settings-panel { flex: 1; overflow-y: auto; padding: 24px; }
+    .settings-card {
+      background: var(--surface1);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 8px 20px;
+      max-width: 480px;
+    }
+    .settings-row {
+      display: flex; justify-content: space-between;
+      padding: 14px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .settings-row:last-child { border-bottom: none; }
+    .settings-row span:first-child { color: var(--text-secondary); }
+    .settings-row span:last-child { font-weight: 600; }
+    .settings-hint { margin-top: 14px; font-size: 12px; color: var(--text-secondary); }
+
+    /* ── Share modal ───────────────────────────────────────────────────── */
+    .modal-overlay {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.6);
+      display: flex; align-items: center; justify-content: center;
+      z-index: 100;
+    }
+    .modal-card {
+      background: var(--surface1);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      width: 420px;
+      max-width: 90vw;
+    }
+    .modal-title { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
+    .modal-sub { font-size: 13px; color: var(--text-secondary); margin-bottom: 16px; }
+    .share-link-row { display: flex; gap: 8px; margin-bottom: 16px; }
+    .share-link-row input {
+      flex: 1;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      padding: 8px 10px;
+      font-size: 12px;
+    }
+    .share-link-row button {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: var(--radius-sm);
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .modal-close {
+      width: 100%;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text-primary);
+      border-radius: var(--radius-sm);
+      padding: 9px 0;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    /* ── Public read-only share page ──────────────────────────────────── */
+    .share-page {
+      width: 100%; height: 100%;
+      background: var(--bg);
+      overflow-y: auto;
+      display: flex;
+      justify-content: center;
+    }
+    .share-page-inner { width: 100%; max-width: 720px; padding: 40px 24px; }
+    .share-banner {
+      display: inline-block;
+      font-size: 12px;
+      color: var(--accent);
+      background: rgba(0,212,255,0.1);
+      border: 1px solid rgba(0,212,255,0.3);
+      border-radius: 20px;
+      padding: 4px 12px;
+      margin-bottom: 14px;
+    }
+    .share-page-title { font-size: 22px; font-weight: 700; margin-bottom: 20px; }
+    .share-page-sub { font-size: 13px; color: var(--text-secondary); margin-top: 8px; }
+    .shared-messages { display: flex; flex-direction: column; gap: 20px; }
+
+    /* ── Chat messages ────────────────────────────────────────────────── */
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--border) transparent;
+    }
+    .messages::-webkit-scrollbar { width: 4px; }
+    .messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    /* ── Empty state ──────────────────────────────────────────────────── */
+    .empty-state {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 40px 24px;
+      text-align: center;
+    }
+
+    .planet-container {
+      position: relative;
+      width: 120px; height: 120px;
+      margin-bottom: 24px;
+    }
+
+    .planet {
+      width: 80px; height: 80px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #A29BFE, #6C5CE7 50%, #2D1B69);
+      box-shadow:
+        0 0 40px rgba(108,92,231,0.4),
+        inset -8px -8px 20px rgba(0,0,0,0.4);
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+    }
+
+    .orbit {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%) rotateX(72deg);
+      width: 120px; height: 120px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(0,212,255,0.3);
+    }
+
+    .orbit-dot {
+      position: absolute;
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+      top: -3px; left: 50%;
+      transform: translateX(-50%);
+      animation: orbit-spin 4s linear infinite;
+    }
+
+    @keyframes orbit-spin {
+      from { transform: translateX(-50%) rotate(0deg) translateX(60px) rotate(0deg); }
+      to   { transform: translateX(-50%) rotate(360deg) translateX(60px) rotate(-360deg); }
+    }
+
+    .empty-title {
+      font-size: 24px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      background: linear-gradient(135deg, var(--text-primary), var(--primary-light));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .empty-sub {
+      font-size: 14px;
+      color: var(--text-secondary);
+      max-width: 360px;
+      line-height: 1.6;
+      margin-bottom: 28px;
+    }
+
+    .prompt-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      max-width: 480px;
+    }
+
+    .prompt-chip {
+      padding: 8px 16px;
+      border-radius: 20px;
+      font-size: 13px;
+      font-weight: 500;
+      background: var(--surface1);
+      border: 1px solid var(--border);
+      color: var(--text-primary);
+      transition: background 0.12s, border-color 0.12s, transform 0.1s;
+    }
+    .prompt-chip:hover {
+      background: var(--surface2);
+      border-color: var(--primary);
+      color: var(--primary-light);
+      transform: translateY(-1px);
+    }
+
+    /* ── Message bubbles ──────────────────────────────────────────────── */
+    .msg { display: flex; flex-direction: column; gap: 4px; max-width: 780px; }
+    .msg.user { align-self: flex-end; align-items: flex-end; }
+    .msg.assistant { align-self: flex-start; align-items: flex-start; }
+
+    .msg-bubble {
+      padding: 12px 16px;
+      border-radius: var(--radius);
+      font-size: 14px;
+      line-height: 1.65;
+      max-width: 100%;
+    }
+
+    .msg.user .msg-bubble {
+      background: linear-gradient(135deg, var(--primary), #8B7CF6);
+      color: #fff;
+      border-radius: var(--radius) var(--radius) 4px var(--radius);
+      box-shadow: 0 4px 16px rgba(108,92,231,0.3);
+    }
+
+    .msg.assistant .msg-bubble {
+      background: var(--surface1);
+      border: 1px solid var(--border);
+      color: var(--text-primary);
+      border-radius: 4px var(--radius) var(--radius) var(--radius);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+    }
+
+    /* ── Markdown content inside assistant bubbles ───────────────────────
+       marked.js produces plain HTML tags with no classes — style the tags
+       directly, scoped to .msg.assistant .msg-bubble so it never leaks into
+       other parts of the page. */
+    .msg.assistant .msg-bubble p { margin: 0 0 10px; }
+    .msg.assistant .msg-bubble p:last-child { margin-bottom: 0; }
+    .msg.assistant .msg-bubble strong { font-weight: 700; color: var(--text-primary); }
+    .msg.assistant .msg-bubble em { font-style: italic; }
+    .msg.assistant .msg-bubble ol,
+    .msg.assistant .msg-bubble ul {
+      margin: 0 0 10px;
+      padding-left: 22px;
+    }
+    .msg.assistant .msg-bubble ol:last-child,
+    .msg.assistant .msg-bubble ul:last-child { margin-bottom: 0; }
+    .msg.assistant .msg-bubble li { margin-bottom: 6px; }
+    .msg.assistant .msg-bubble li:last-child { margin-bottom: 0; }
+    .msg.assistant .msg-bubble li > ol,
+    .msg.assistant .msg-bubble li > ul { margin-top: 6px; margin-bottom: 0; }
+    .msg.assistant .msg-bubble h1,
+    .msg.assistant .msg-bubble h2,
+    .msg.assistant .msg-bubble h3 {
+      margin: 14px 0 8px;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+    .msg.assistant .msg-bubble h1:first-child,
+    .msg.assistant .msg-bubble h2:first-child,
+    .msg.assistant .msg-bubble h3:first-child { margin-top: 0; }
+    .msg.assistant .msg-bubble h1 { font-size: 18px; }
+    .msg.assistant .msg-bubble h2 { font-size: 16px; }
+    .msg.assistant .msg-bubble h3 { font-size: 14.5px; }
+    .msg.assistant .msg-bubble code {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: 12.5px;
+      font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+    }
+    .msg.assistant .msg-bubble pre {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      margin: 0 0 10px;
+      overflow-x: auto;
+    }
+    .msg.assistant .msg-bubble pre code { background: none; border: none; padding: 0; }
+    .msg.assistant .msg-bubble a { color: var(--accent); text-decoration: underline; }
+    .msg.assistant .msg-bubble blockquote {
+      margin: 0 0 10px;
+      padding: 2px 12px;
+      border-left: 3px solid var(--border);
+      color: var(--text-secondary);
+    }
+    .msg.assistant .msg-bubble table {
+      border-collapse: collapse;
+      margin: 0 0 10px;
+      font-size: 13px;
+    }
+    .msg.assistant .msg-bubble th,
+    .msg.assistant .msg-bubble td {
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      text-align: left;
+    }
+
+    .msg-flag {
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 20px;
+      display: flex; align-items: center; gap: 4px;
+    }
+    .msg-flag.thin    { background: rgba(241,196,15,0.12);  color: var(--warning); }
+    .msg-flag.error   { background: rgba(255,82,82,0.12);   color: var(--danger); }
+
+    /* ── Citations ────────────────────────────────────────────────────── */
+    .citations {
+      margin-top: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .citations-toggle {
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: flex; align-items: center; gap: 5px;
+      padding: 4px 0;
+      transition: color 0.12s;
+    }
+    .citations-toggle:hover { color: var(--primary-light); }
+    .citation-item {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 7px 10px;
+      font-size: 12px;
+      display: flex; align-items: center; gap: 8px;
+      color: var(--text-secondary);
+    }
+    .citation-num {
+      width: 18px; height: 18px;
+      border-radius: 4px;
+      background: rgba(108,92,231,0.2);
+      color: var(--primary-light);
+      font-size: 10px;
+      font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    .citation-file { color: var(--text-primary); font-weight: 500; }
+    .citation-page { margin-left: auto; opacity: 0.7; }
+
+    /* ── Thinking indicator ───────────────────────────────────────────── */
+    .thinking {
+      display: flex; align-items: center; gap: 10px;
+      padding: 12px 16px;
+      background: var(--surface1);
+      border: 1px solid var(--border);
+      border-radius: 4px var(--radius) var(--radius) var(--radius);
+      align-self: flex-start;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+    .thinking-dots { display: flex; gap: 4px; }
+    .thinking-dots span {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      background: var(--primary);
+      animation: bounce 1.2s infinite;
+    }
+    .thinking-dots span:nth-child(2) { animation-delay: 0.2s; }
+    .thinking-dots span:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes bounce {
+      0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
+      40% { transform: scale(1); opacity: 1; }
+    }
+
+    /* ── Input bar ────────────────────────────────────────────────────── */
+    .input-bar {
+      padding: 16px 24px;
+      border-top: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .input-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--surface1);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 14px;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .input-wrap:focus-within {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(108,92,231,0.15);
+    }
+    .input-wrap input {
+      flex: 1;
+      background: none;
+      border: none;
+      outline: none;
+      color: var(--text-primary);
+      font-size: 14px;
+    }
+    .input-wrap input::placeholder { color: var(--text-secondary); opacity: 0.7; }
+    .input-wrap input:disabled { opacity: 0.5; }
+
+    .btn-send {
+      width: 34px; height: 34px;
+      border-radius: var(--radius-sm);
+      background: linear-gradient(135deg, var(--primary), var(--accent));
+      color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 15px;
+      flex-shrink: 0;
+      transition: opacity 0.15s, transform 0.1s;
+      box-shadow: 0 2px 8px rgba(108,92,231,0.35);
+    }
+    .btn-send:hover:not(:disabled) { opacity: 0.9; transform: scale(1.05); }
+    .btn-send:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+    /* ── Toast ────────────────────────────────────────────────────────── */
+    .toast {
+      position: fixed;
+      bottom: 24px; right: 24px;
+      padding: 12px 18px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 500;
+      z-index: 1000;
+      display: flex; align-items: center; gap: 8px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+      animation: slide-in 0.25s ease;
+    }
+    .toast.success { background: rgba(46,204,113,0.15); border: 1px solid var(--success); color: var(--success); }
+    .toast.error   { background: rgba(255,82,82,0.15);  border: 1px solid var(--danger);  color: var(--danger); }
+    @keyframes slide-in {
+      from { transform: translateY(12px); opacity: 0; }
+      to   { transform: translateY(0);    opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/plain" id="app-source">
+const { useState, useEffect, useRef, useCallback } = React;
+
+// ── API helpers ──────────────────────────────────────────────────────────────
+const API = {
+  async getDocuments() {
+    const r = await fetch('/api/documents');
+    if (!r.ok) throw new Error('Failed to load documents');
+    return r.json();
+  },
+  async uploadDocument(file) {
+    const form = new FormData();
+    form.append('file', file);
+    const r = await fetch('/api/documents/upload', { method: 'POST', body: form });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({ detail: 'Upload failed' }));
+      throw new Error(err.detail || 'Upload failed');
+    }
+    return r.json();
+  },
+  async deleteDocument(id) {
+    const r = await fetch(`/api/documents/${id}`, { method: 'DELETE' });
+    if (!r.ok) throw new Error('Delete failed');
+    return r.json();
+  },
+  async chat(query, sessionId, documentIds) {
+    const r = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query,
+        session_id: sessionId,
+        document_ids: documentIds && documentIds.length > 0 ? documentIds : null,
+      }),
+    });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({ detail: 'Chat failed' }));
+      throw new Error(err.detail || 'Chat failed');
+    }
+    return r.json();
+  },
+  async listSessions(starredOnly) {
+    const r = await fetch(`/api/sessions${starredOnly ? '?starred=true' : ''}`);
+    if (!r.ok) throw new Error('Failed to load chats');
+    return r.json();
+  },
+  async getSession(id) {
+    const r = await fetch(`/api/sessions/${id}`);
+    if (!r.ok) throw new Error('Failed to open that chat');
+    return r.json();
+  },
+  async starSession(id, starred) {
+    const r = await fetch(`/api/sessions/${id}/star`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ starred }),
+    });
+    if (!r.ok) throw new Error('Failed to update star');
+    return r.json();
+  },
+  async shareSession(id) {
+    const r = await fetch(`/api/sessions/${id}/share`, { method: 'POST' });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({ detail: 'Could not create share link' }));
+      throw new Error(err.detail || 'Could not create share link');
+    }
+    return r.json();
+  },
+  async getSharedSession(token) {
+    const r = await fetch(`/api/share/${token}`);
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({ detail: 'This share link is invalid or has been revoked.' }));
+      throw new Error(err.detail);
+    }
+    return r.json();
+  },
+};
+
+// ── Unique ID ────────────────────────────────────────────────────────────────
+function uuidv4() {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+    const r = Math.random() * 16 | 0;
+    return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+  });
+}
+
+// ── Markdown rendering ────────────────────────────────────────────────────────
+// Assistant messages come back from Groq as markdown (bold, numbered/bulleted
+// lists, etc.). `marked` turns that into real HTML; `breaks: true` also
+// promotes single newlines to <br> so loosely-formatted model output (no
+// blank line between list items) still breaks visually instead of collapsing
+// into one paragraph. DOMPurify sanitizes the result before it's injected via
+// dangerouslySetInnerHTML — the markdown originates from the LLM, which is
+// itself conditioned on uploaded document text we don't fully control.
+marked.setOptions({ breaks: true, gfm: true });
+
+function renderMarkdown(text) {
+  const html = marked.parse(text || '');
+  return { __html: DOMPurify.sanitize(html) };
+}
+
+// ── Icons (inline SVG) ───────────────────────────────────────────────────────
+const Icon = {
+  Docs:    () => <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>,
+  Clock:   () => <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path strokeLinecap="round" d="M12 6v6l4 2"/></svg>,
+  Star:    () => <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"/></svg>,
+  Settings:() => <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg>,
+  Send:    () => <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5"><path strokeLinecap="round" strokeLinejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>,
+  Trash:   () => <svg width="12" height="12" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>,
+  Source:  () => <svg width="12" height="12" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>,
+  Plus:    () => <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4"/></svg>,
+  Share:   () => <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path strokeLinecap="round" d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>,
+};
+
+// ── Toast component ──────────────────────────────────────────────────────────
+function Toast({ toast, onDismiss }) {
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(onDismiss, 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
+  if (!toast) return null;
+  return (
+    <div className={`toast ${toast.type}`}>
+      {toast.type === 'success' ? '✓' : '✕'} {toast.message}
+    </div>
+  );
+}
+
+// ── Upload progress component ────────────────────────────────────────────────
+const STAGES = ['Parsing', 'Chunking', 'Embedding', 'Indexing'];
+
+function UploadProgress({ filename, stage }) {
+  return (
+    <div className="upload-progress">
+      <div className="upload-progress-filename">📄 {filename}</div>
+      <div className="upload-stages">
+        {STAGES.map((s, i) => {
+          const done   = i < stage;
+          const active = i === stage;
+          return (
+            <div key={s} className={`upload-stage ${done ? 'done' : active ? 'active' : ''}`}>
+              <div className="stage-dot" />
+              {done ? '✓ ' : ''}{s}{active ? '…' : ''}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── Citations component ──────────────────────────────────────────────────────
+function Citations({ citations }) {
+  const [open, setOpen] = useState(false);
+  if (!citations || citations.length === 0) return null;
+  return (
+    <div className="citations">
+      <button className="citations-toggle" onClick={() => setOpen(o => !o)}>
+        <Icon.Source />
+        {open ? '▾' : '▸'} Sources ({citations.length})
+      </button>
+      {open && citations.map(c => (
+        <div key={c.index} className="citation-item">
+          <span className="citation-num">{c.index}</span>
+          <span className="citation-file">{c.filename}</span>
+          {c.page_number > 0 && <span className="citation-page">p.{c.page_number}</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ── Empty state ──────────────────────────────────────────────────────────────
+const PROMPT_CHIPS = [
+  'Summarize this document',
+  'What are the key findings?',
+  'Explain the main concepts',
+  'Find any statistics',
+  'List the conclusions',
+];
+
+function EmptyState({ onChipClick, hasDocuments }) {
+  return (
+    <div className="empty-state">
+      <div className="planet-container">
+        <div className="orbit"><div className="orbit-dot" /></div>
+        <div className="planet" />
+      </div>
+      <div className="empty-title">DocChat</div>
+      <div className="empty-sub">
+        {hasDocuments
+          ? 'Your documents are ready. Ask anything — summaries, insights, comparisons, or specific facts.'
+          : 'Upload a PDF or DOCX in the sidebar, then ask anything about it.'}
+      </div>
+      {hasDocuments && (
+        <div className="prompt-chips">
+          {PROMPT_CHIPS.map(chip => (
+            <button key={chip} className="prompt-chip" onClick={() => onChipClick(chip)}>
+              {chip}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Document card ────────────────────────────────────────────────────────────
+function DocCard({ doc, selected, onToggle, onDelete }) {
+  const ext = doc.file_type?.toLowerCase() || 'pdf';
+  const sizeStr = doc.file_size_kb >= 1024
+    ? `${(doc.file_size_kb / 1024).toFixed(1)} MB`
+    : `${doc.file_size_kb} KB`;
+  const dateStr = doc.uploaded_at
+    ? new Date(doc.uploaded_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+    : '';
+
+  return (
+    <div
+      className={`doc-card ${selected ? 'selected' : ''}`}
+      onClick={() => onToggle(doc.document_id)}
+      title={doc.filename}
+    >
+      <div className={`doc-badge ${ext}`}>{ext.toUpperCase()}</div>
+      <div className="doc-info">
+        <div className="doc-name">{doc.filename}</div>
+        <div className="doc-meta">{sizeStr}{doc.page_count ? ` · ${doc.page_count}p` : ''} · {dateStr}</div>
+      </div>
+      <div className="doc-status">
+        <div className={`status-dot ${doc.status}`} title={doc.status} />
+        <button
+          className="doc-delete"
+          onClick={e => { e.stopPropagation(); onDelete(doc.document_id, doc.filename); }}
+          title="Delete document"
+        >
+          <Icon.Trash />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Recent Chats / Starred list ─────────────────────────────────────────────
+function SessionListView({ sessions, loading, emptyMessage, onOpen, onToggleStar }) {
+  if (loading) {
+    return <div className="session-list-empty">Loading…</div>;
+  }
+  if (sessions.length === 0) {
+    return <div className="session-list-empty">{emptyMessage}</div>;
+  }
+  return (
+    <div className="session-list">
+      {sessions.map(s => (
+        <div key={s.session_id} className="session-row" onClick={() => onOpen(s.session_id)}>
+          <div className="session-row-main">
+            <div className="session-row-title">{s.title}</div>
+            <div className="session-row-meta">
+              {new Date(s.updated_at).toLocaleDateString()}
+              {s.is_shared && <span className="session-shared-badge"> · shared</span>}
+            </div>
+          </div>
+          <button
+            className={`session-star-btn ${s.is_starred ? 'starred' : ''}`}
+            onClick={e => { e.stopPropagation(); onToggleStar(s.session_id, s.is_starred); }}
+            title={s.is_starred ? 'Unstar' : 'Star'}
+          >
+            <Icon.Star />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ── Settings ─────────────────────────────────────────────────────────────────
+function SettingsPanel({ documents, storageMB }) {
+  return (
+    <div className="settings-panel">
+      <div className="settings-card">
+        <div className="settings-row"><span>Model</span><span>Groq · openai/gpt-oss-120b</span></div>
+        <div className="settings-row"><span>Embeddings</span><span>sentence-transformers (all-MiniLM-L6-v2)</span></div>
+        <div className="settings-row"><span>Vector store</span><span>ChromaDB</span></div>
+        <div className="settings-row"><span>Documents uploaded</span><span>{documents.length}</span></div>
+        <div className="settings-row"><span>Storage used</span><span>{storageMB} MB</span></div>
+      </div>
+      <div className="settings-hint">More settings (theme, model selection, etc.) coming soon.</div>
+    </div>
+  );
+}
+
+// ── Share link modal ─────────────────────────────────────────────────────────
+function ShareModal({ url, onClose }) {
+  const [copied, setCopied] = useState(false);
+  function copy() {
+    navigator.clipboard.writeText(url).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  }
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-card" onClick={e => e.stopPropagation()}>
+        <div className="modal-title">Share this chat</div>
+        <div className="modal-sub">Anyone with this link can view this conversation — no login needed.</div>
+        <div className="share-link-row">
+          <input readOnly value={url} onFocus={e => e.target.select()} />
+          <button onClick={copy}>{copied ? 'Copied!' : 'Copy'}</button>
+        </div>
+        <button className="modal-close" onClick={onClose}>Done</button>
+      </div>
+    </div>
+  );
+}
+
+// ── Public read-only share view (rendered when the URL has ?share=token) ────
+function SharedChatView({ view }) {
+  if (view.loading) {
+    return (
+      <div className="share-page">
+        <div className="share-page-inner">Loading shared chat…</div>
+      </div>
+    );
+  }
+  if (view.error || !view.data) {
+    return (
+      <div className="share-page">
+        <div className="share-page-inner">
+          <div className="share-page-title">Link not found</div>
+          <div className="share-page-sub">
+            {view.error || 'This share link is invalid or has been revoked.'}
+          </div>
+        </div>
+      </div>
+    );
+  }
+  const { title, turns } = view.data;
+  return (
+    <div className="share-page">
+      <div className="share-page-inner">
+        <div className="share-banner">📄 Shared conversation — read-only</div>
+        <div className="share-page-title">{title}</div>
+        <div className="messages shared-messages">
+          {turns.map((t, i) => (
+            <div key={i}>
+              <div className="msg user">
+                <div className="msg-bubble">{t.query}</div>
+              </div>
+              <div className="msg assistant">
+                <div className="msg-bubble" dangerouslySetInnerHTML={renderMarkdown(t.answer)} />
+                {t.is_thin_context && (
+                  <div className="msg-flag thin">⚠ Limited context — answer may be incomplete</div>
+                )}
+                {t.is_error && !t.is_no_context && (
+                  <div className="msg-flag error">⚠ Error generating response</div>
+                )}
+                {t.citations && t.citations.length > 0 && !t.is_no_context && (
+                  <Citations citations={t.citations} />
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Main App ─────────────────────────────────────────────────────────────────
+function App() {
+  const [documents,    setDocuments]    = useState([]);
+  const [messages,     setMessages]     = useState([]);
+  const [input,        setInput]        = useState('');
+  const [thinking,     setThinking]     = useState(false);
+  const [selectedDocs, setSelectedDocs] = useState(new Set());
+  const [uploadState,  setUploadState]  = useState(null); // {filename, stage}
+  const [dragOver,     setDragOver]     = useState(false);
+  const [toast,        setToast]        = useState(null);
+  const [sessionId,    setSessionId]    = useState(uuidv4);
+  const [activeView,   setActiveView]   = useState('chat'); // 'chat' | 'recent' | 'starred' | 'settings'
+  const [sessionList,  setSessionList]  = useState([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [shareModal,  setShareModal]    = useState(null); // { url } | null
+
+  // ── Public share-view detection ─────────────────────────────────────────────
+  // If this page was opened as a share link (?share=<token>), read the token
+  // once on mount and fetch the shared transcript instead of running the
+  // normal app. Query param, not a path segment, so the existing GET /
+  // route in main.py serves index.html either way — no backend routing
+  // change needed for the public page itself.
+  const [shareToken] = useState(() => new URLSearchParams(window.location.search).get('share'));
+  const [shareView,  setShareView]      = useState({ loading: !!shareToken, data: null, error: null });
+
+  useEffect(() => {
+    if (!shareToken) return;
+    API.getSharedSession(shareToken)
+      .then(data => setShareView({ loading: false, data, error: null }))
+      .catch(e => setShareView({ loading: false, data: null, error: e.message }));
+  }, [shareToken]);
+
+  const messagesEndRef = useRef(null);
+  const inputRef       = useRef(null);
+
+  // ── Load documents on mount ────────────────────────────────────────────────
+  useEffect(() => {
+    if (!shareToken) loadDocuments();
+  }, []);
+
+  // ── Scroll to bottom on new messages ──────────────────────────────────────
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, thinking]);
+
+  // ── Load the session list whenever Recent Chats / Starred is opened ───────
+  useEffect(() => {
+    if (activeView === 'recent' || activeView === 'starred') {
+      loadSessions(activeView === 'starred');
+    }
+  }, [activeView]);
+
+  const showToast = (message, type = 'success') => {
+    setToast({ message, type });
+  };
+
+  async function loadDocuments() {
+    try {
+      const docs = await API.getDocuments();
+      setDocuments(docs);
+    } catch (e) {
+      showToast('Could not load documents', 'error');
+    }
+  }
+
+  // ── Upload handling ────────────────────────────────────────────────────────
+  const handleFile = useCallback(async (file) => {
+    if (!file) return;
+    const ext = file.name.split('.').pop().toLowerCase();
+    if (!['pdf', 'docx'].includes(ext)) {
+      showToast('Only PDF and DOCX files are supported', 'error');
+      return;
+    }
+
+    // Simulate stage progression while the real upload runs
+    setUploadState({ filename: file.name, stage: 0 });
+
+    // Advance stages every ~800ms for visual feedback
+    const stageTimer = setInterval(() => {
+      setUploadState(prev => {
+        if (!prev || prev.stage >= 2) return prev;
+        return { ...prev, stage: prev.stage + 1 };
+      });
+    }, 900);
+
+    try {
+      const result = await API.uploadDocument(file);
+      clearInterval(stageTimer);
+      setUploadState({ filename: file.name, stage: 3 }); // Indexing
+      await new Promise(r => setTimeout(r, 400));
+      setUploadState(null);
+      await loadDocuments();
+      showToast(`${file.name} indexed — ${result.chunks} chunks ready`);
+    } catch (e) {
+      clearInterval(stageTimer);
+      setUploadState(null);
+      showToast(e.message || 'Upload failed', 'error');
+    }
+  }, []);
+
+  const onFileInput = e => handleFile(e.target.files[0]);
+  const onDrop = e => {
+    e.preventDefault();
+    setDragOver(false);
+    handleFile(e.dataTransfer.files[0]);
+  };
+
+  // ── Document toggle / delete ───────────────────────────────────────────────
+  function toggleDoc(id) {
+    setSelectedDocs(prev => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  }
+
+  async function deleteDoc(id, filename) {
+    try {
+      await API.deleteDocument(id);
+      setSelectedDocs(prev => { const n = new Set(prev); n.delete(id); return n; });
+      await loadDocuments();
+      showToast(`${filename} removed`);
+    } catch (e) {
+      showToast('Delete failed', 'error');
+    }
+  }
+
+  // ── Chat ───────────────────────────────────────────────────────────────────
+  async function sendMessage(query) {
+    const q = (query || input).trim();
+    if (!q || thinking) return;
+
+    setInput('');
+    setMessages(prev => [...prev, { id: uuidv4(), role: 'user', content: q }]);
+    setThinking(true);
+
+    try {
+      const docIds = selectedDocs.size > 0 ? [...selectedDocs] : null;
+      const res    = await API.chat(q, sessionId, docIds);
+
+      setMessages(prev => [...prev, {
+        id:         uuidv4(),
+        role:       'assistant',
+        content:    res.answer,
+        citations:  res.citations,
+        isThin:     res.is_thin_context,
+        isError:    res.is_error,
+        isNoCtx:    res.is_no_context,
+      }]);
+    } catch (e) {
+      setMessages(prev => [...prev, {
+        id:      uuidv4(),
+        role:    'assistant',
+        content: `Something went wrong: ${e.message}`,
+        isError: true,
+      }]);
+    } finally {
+      setThinking(false);
+      setTimeout(() => inputRef.current?.focus(), 50);
+    }
+  }
+
+  function onKeyDown(e) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  }
+
+  // ── Recent Chats / Starred ─────────────────────────────────────────────────
+  async function loadSessions(starredOnly) {
+    setSessionsLoading(true);
+    try {
+      const list = await API.listSessions(starredOnly);
+      setSessionList(list);
+    } catch (e) {
+      showToast('Could not load chats', 'error');
+    } finally {
+      setSessionsLoading(false);
+    }
+  }
+
+  async function openSession(id) {
+    try {
+      const detail = await API.getSession(id);
+      const loaded = [];
+      detail.turns.forEach(t => {
+        loaded.push({ id: uuidv4(), role: 'user', content: t.query });
+        loaded.push({
+          id:        uuidv4(),
+          role:      'assistant',
+          content:   t.answer,
+          citations: t.citations,
+          isThin:    t.is_thin_context,
+          isError:   t.is_error,
+          isNoCtx:   t.is_no_context,
+        });
+      });
+      setMessages(loaded);
+      setSessionId(id);              // continuing this chat reuses its real session_id
+      setSelectedDocs(new Set());
+      setActiveView('chat');
+    } catch (e) {
+      showToast('Could not open that chat', 'error');
+    }
+  }
+
+  async function toggleStar(id, currentlyStarred) {
+    try {
+      await API.starSession(id, !currentlyStarred);
+      setSessionList(prev => {
+        const updated = prev.map(s =>
+          s.session_id === id ? { ...s, is_starred: !currentlyStarred } : s
+        );
+        // Unstarring while viewing the Starred tab should drop it immediately
+        return activeView === 'starred' ? updated.filter(s => s.is_starred) : updated;
+      });
+    } catch (e) {
+      showToast('Could not update star', 'error');
+    }
+  }
+
+  // ── Share ───────────────────────────────────────────────────────────────────
+  async function shareCurrentChat() {
+    if (messages.length === 0) {
+      showToast('Send a message first, then you can share this chat', 'error');
+      return;
+    }
+    try {
+      const res = await API.shareSession(sessionId);
+      const url = `${window.location.origin}/?share=${res.share_token}`;
+      setShareModal({ url });
+    } catch (e) {
+      showToast(e.message || 'Could not create share link', 'error');
+    }
+  }
+
+  // ── Derived state ──────────────────────────────────────────────────────────
+  const totalKB       = documents.reduce((s, d) => s + (d.file_size_kb || 0), 0);
+  const storagePct    = Math.min(100, (totalKB / (200 * 1024)) * 100); // 200MB cap
+  const storageMB     = (totalKB / 1024).toFixed(1);
+  const activeDocNames = documents
+    .filter(d => selectedDocs.has(d.document_id))
+    .map(d => d.filename)
+    .slice(0, 2);
+
+  // ── Render ─────────────────────────────────────────────────────────────────
+  if (shareToken) {
+    return <SharedChatView view={shareView} />;
+  }
+
+  return (
+    <div className="app">
+
+      {/* ── Sidebar ────────────────────────────────────────────────────── */}
+      <aside className="sidebar">
+        <div className="sidebar-header">
+          <div className="logo">
+            <div className="logo-icon">💬</div>
+            <span className="logo-text">DocChat</span>
+          </div>
+          <button className="btn-new-chat" onClick={() => { setMessages([]); setSelectedDocs(new Set()); setSessionId(uuidv4()); }}>
+            <Icon.Plus /> New Chat
+          </button>
+        </div>
+
+        <nav className="sidebar-nav">
+          <div className={`nav-item ${activeView === 'chat' ? 'active' : ''}`} onClick={() => setActiveView('chat')}>
+            <Icon.Docs /> All Documents
+          </div>
+          <div className={`nav-item ${activeView === 'recent' ? 'active' : ''}`} onClick={() => setActiveView('recent')}>
+            <Icon.Clock /> Recent Chats
+          </div>
+          <div className={`nav-item ${activeView === 'starred' ? 'active' : ''}`} onClick={() => setActiveView('starred')}>
+            <Icon.Star /> Starred
+          </div>
+          <div className={`nav-item ${activeView === 'settings' ? 'active' : ''}`} onClick={() => setActiveView('settings')}>
+            <Icon.Settings /> Settings
+          </div>
+        </nav>
+
+        <div className="sidebar-docs">
+          {/* Upload */}
+          <div className="section-label">Upload Document</div>
+
+          {uploadState ? (
+            <UploadProgress filename={uploadState.filename} stage={uploadState.stage} />
+          ) : (
+            <div
+              className={`upload-zone ${dragOver ? 'drag-over' : ''}`}
+              onDragOver={e => { e.preventDefault(); setDragOver(true); }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={onDrop}
+            >
+              <input type="file" accept=".pdf,.docx" onChange={onFileInput} />
+              <span className="upload-icon">☁️</span>
+              <div className="upload-text">
+                <strong>Drag & drop</strong> or click to browse
+              </div>
+              <div className="upload-hint">PDF, DOCX · Max {200} MB</div>
+            </div>
+          )}
+
+          {/* Documents */}
+          <div className="section-label" style={{ marginTop: 16 }}>
+            Your Documents
+            {selectedDocs.size > 0 && (
+              <span style={{ color: 'var(--primary-light)', marginLeft: 6 }}>
+                ({selectedDocs.size} active)
+              </span>
+            )}
+          </div>
+
+          {documents.length === 0 ? (
+            <div className="no-docs">No documents yet.<br />Upload a PDF or DOCX above.</div>
+          ) : (
+            documents.map(doc => (
+              <DocCard
+                key={doc.document_id}
+                doc={doc}
+                selected={selectedDocs.has(doc.document_id)}
+                onToggle={toggleDoc}
+                onDelete={deleteDoc}
+              />
+            ))
+          )}
+        </div>
+
+        {/* Storage bar */}
+        <div className="storage-bar">
+          <div className="storage-label">
+            <span>Storage Used</span>
+            <span>{storageMB} MB / 200 MB</span>
+          </div>
+          <div className="storage-track">
+            <div className="storage-fill" style={{ width: `${storagePct}%` }} />
+          </div>
+        </div>
+      </aside>
+
+      {/* ── Main area ──────────────────────────────────────────────────── */}
+      <main className="main">
+        <div className="topbar">
+          <div className="topbar-left">
+            <div className="topbar-title">
+              {activeView === 'recent'   ? 'Recent Chats'
+                : activeView === 'starred' ? 'Starred Chats'
+                : activeView === 'settings' ? 'Settings'
+                : 'DocChat'}
+            </div>
+            <div className="topbar-sub">
+              {activeView === 'recent'   ? 'Pick up a past conversation'
+                : activeView === 'starred' ? "Conversations you've pinned"
+                : activeView === 'settings' ? 'App information'
+                : documents.length > 0
+                  ? `${documents.length} document${documents.length !== 1 ? 's' : ''} · powered by Groq + ChromaDB`
+                  : 'Your AI-powered document assistant'}
+            </div>
+          </div>
+          <div className="topbar-right">
+            {activeView === 'chat' && messages.length > 0 && (
+              <button className="btn-share" onClick={shareCurrentChat} title="Share this chat">
+                <Icon.Share /> Share
+              </button>
+            )}
+            {activeView === 'chat' && selectedDocs.size > 0 && (
+              <div className="filter-chip">
+                🔍 {activeDocNames.join(', ')}{selectedDocs.size > 2 ? ` +${selectedDocs.size - 2}` : ''}
+                <span className="clear" onClick={() => setSelectedDocs(new Set())} title="Clear filter">×</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Content area: session list, settings, or the chat itself */}
+        {activeView === 'recent' || activeView === 'starred' ? (
+          <SessionListView
+            sessions={sessionList}
+            loading={sessionsLoading}
+            emptyMessage={
+              activeView === 'starred'
+                ? "No starred chats yet — star a conversation to pin it here."
+                : "No chats yet — ask something to start one."
+            }
+            onOpen={openSession}
+            onToggleStar={toggleStar}
+          />
+        ) : activeView === 'settings' ? (
+          <SettingsPanel documents={documents} storageMB={storageMB} />
+        ) : messages.length === 0 && !thinking ? (
+          <EmptyState
+            onChipClick={sendMessage}
+            hasDocuments={documents.length > 0}
+          />
+        ) : (
+          <div className="messages">
+            {messages.map(msg => (
+              <div key={msg.id} className={`msg ${msg.role}`}>
+                {msg.role === 'assistant' ? (
+                  <div className="msg-bubble" dangerouslySetInnerHTML={renderMarkdown(msg.content)} />
+                ) : (
+                  <div className="msg-bubble">{msg.content}</div>
+                )}
+                {msg.isThin && (
+                  <div className="msg-flag thin">⚠ Limited context — answer may be incomplete</div>
+                )}
+                {msg.isError && !msg.isNoCtx && (
+                  <div className="msg-flag error">⚠ Error generating response</div>
+                )}
+                {msg.citations && msg.citations.length > 0 && !msg.isNoCtx && (
+                  <Citations citations={msg.citations} />
+                )}
+              </div>
+            ))}
+            {thinking && (
+              <div className="thinking">
+                <div className="thinking-dots">
+                  <span /><span /><span />
+                </div>
+                Searching your documents…
+              </div>
+            )}
+            <div ref={messagesEndRef} />
+          </div>
+        )}
+
+        {/* Input bar — only in the actual chat view */}
+        {activeView === 'chat' && (
+          <div className="input-bar">
+            <div className="input-wrap">
+              <input
+                ref={inputRef}
+                value={input}
+                onChange={e => setInput(e.target.value)}
+                onKeyDown={onKeyDown}
+                placeholder="Ask a question about your documents…"
+                disabled={thinking}
+                autoFocus
+              />
+              <button
+                className="btn-send"
+                onClick={() => sendMessage()}
+                disabled={!input.trim() || thinking}
+                title="Send (Enter)"
+              >
+                <Icon.Send />
+              </button>
+            </div>
+          </div>
+        )}
+      </main>
+
+      <Toast toast={toast} onDismiss={() => setToast(null)} />
+      {shareModal && <ShareModal url={shareModal.url} onClose={() => setShareModal(null)} />}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+
+<!--
+  Manual transform step — required instead of plain `type="text/babel"`.
+  Babel's automatic <script type="text/babel"> scanner defaults to the
+  *automatic* JSX runtime, which injects a literal
+    import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+  at the top of the compiled output. That's fine in a bundler, but there's
+  no module resolver for "react/jsx-runtime" here (React is loaded as a
+  plain global via the UMD CDN build), so the browser rejects the import
+  statement the moment Babel injects the compiled script — this was the
+  "Cannot use import statement outside a module" black-screen bug.
+  Forcing { runtime: 'classic' } compiles JSX to React.createElement(...)
+  calls against the global `React`/`ReactDOM` instead, with no import.
+-->
+<script>
+  (function () {
+    const source = document.getElementById('app-source').textContent;
+    const { code } = Babel.transform(source, {
+      filename: 'app.jsx',
+      presets: [['react', { runtime: 'classic' }], 'env'],
+    });
+    const compiled = document.createElement('script');
+    compiled.text = code;
+    document.body.appendChild(compiled);
+  })();
+</script>
+</body>
+</html>

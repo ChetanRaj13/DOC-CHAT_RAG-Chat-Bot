@@ -1,0 +1,65 @@
+# pyproject.toml — coverage configuration (Section 8.3)
+#
+# pytest-cov reads [tool.coverage.*] from pyproject.toml.
+# This is the modern standard location (setup.cfg and .coveragerc are legacy).
+#
+# Usage:
+#   pytest --cov                          # coverage with defaults below
+#   pytest --cov --cov-report=html        # also generate HTML report
+#   pytest --cov --cov-report=term-missing # show uncovered line numbers
+#
+# The [tool.pytest.ini_options] section is intentionally left absent —
+# we keep all pytest config in pytest.ini (one authoritative location).
+# pyproject.toml is coverage-only.
+
+[tool.coverage.run]
+# Which source tree to measure.
+# "backend" only — frontend/app.py is Streamlit UI code that can't be
+# meaningfully exercised by pytest (requires a browser session).
+source = ["backend"]
+
+# Omit files that are pure scaffolding or generated:
+#   __init__.py files — mostly empty re-exports, not meaningful logic
+#   backend/core/logging.py — loguru singleton setup, trivial
+#   backend/api/ — FastAPI routes not yet built (empty scaffolding)
+omit = [
+    "*/backend/**/__init__.py",
+    "*/backend/core/logging.py",
+    "*/backend/api/*",
+    "tests/*",
+    "frontend/*",
+    "venv/*",
+]
+
+# Branch coverage: measures whether both True and False branches of
+# every if/else were exercised. More meaningful than line coverage alone
+# (a line can be "covered" by one branch while the other is never tested).
+branch = true
+
+[tool.coverage.report]
+# Lines matching these patterns are excluded from coverage calculation.
+# "pragma: no cover" is the standard annotation to mark intentional gaps.
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+    "\\.\\.\\.",          # bare ellipsis (abstract method bodies)
+    "pass",
+    "except ImportError",
+]
+
+# Fail the coverage check if total drops below this threshold.
+# Set to 0 now (never fail) — adjust upward as coverage improves.
+# Suggested progression: 0 → 50 → 70 → 80 as the test suite matures.
+fail_under = 0
+
+# Show files with 0% coverage explicitly (catches completely untested modules)
+show_missing = true
+
+# Precision of coverage percentages in reports
+precision = 1
+
+[tool.coverage.html]
+# HTML report output directory (gitignored)
+directory = "htmlcov"
+title = "RAG System — Coverage Report"

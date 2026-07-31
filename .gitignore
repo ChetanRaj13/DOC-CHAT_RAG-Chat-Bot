@@ -1,0 +1,24 @@
+# Virtual Environment
+venv/
+
+# Data Directories
+data/vectorstore/
+data/sqlite/
+data/logs/
+data/uploads/
+
+# Python Cache
+__pycache__/
+*.pyc
+
+# Environment Variables
+.env
+
+# Test & Coverage
+htmlcov/
+.pytest_cache/
+.coverage
+
+# IDE
+.vscode/
+.kilo/
