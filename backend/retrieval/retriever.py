@@ -94,8 +94,16 @@ class Retriever:
     def __init__(self) -> None:
         self._embedder = get_embedder()
         self._vectorstore = get_vector_store()
-        self._reranker = Reranker()
-        logger.info("Retriever initialised (embedder + vectorstore + reranker ready)")
+        if settings.enable_reranker:
+            self._reranker = Reranker()
+            logger.info("Retriever initialised (embedder + vectorstore + reranker ready)")
+        else:
+            # RAM-constrained deployment (ENABLE_RERANKER=false): skip loading
+            # the cross-encoder entirely so its ~85MB weights never enter memory.
+            # Retrieval falls back to the RRF-fused hybrid results.
+            self._reranker = None
+            logger.info("Retriever initialised (embedder + vectorstore ready, "
+                        "cross-encoder reranker DISABLED)")
 
     def retrieve(
         self,
@@ -185,11 +193,18 @@ class Retriever:
         logger.debug(f"After RRF fusion: {len(fused)} unique chunks")
 
         # ── Step 5: Cross-encoder re-ranking ───────────────────────────────
-        reranked: List[RankedChunk] = self._reranker.rerank(
-            query=query,
-            chunks=fused,
-            top_n=n,
-        )
+        # Skipped when ENABLE_RERANKER=false (RAM-constrained deploy): the
+        # fused RRF results are returned directly, trimmed to rerank_top_n.
+        if self._reranker is not None:
+            reranked: List[RankedChunk] = self._reranker.rerank(
+                query=query,
+                chunks=fused,
+                top_n=n,
+            )
+            stage_note = "re-ranking"
+        else:
+            reranked = fused[:n]
+            stage_note = "RRF fusion (reranker disabled)"
 
         # Apply score threshold
         if threshold is not None:
@@ -201,7 +216,7 @@ class Retriever:
                     f"{before - len(reranked)} chunks"
                 )
 
-        logger.info(f"Retrieval complete: {len(reranked)} chunks after re-ranking")
+        logger.info(f"Retrieval complete: {len(reranked)} chunks after {stage_note}")
 
         # ── Step 6: Citations ──────────────────────────────────────────────
         citations = extract_citations(reranked)

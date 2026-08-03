@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     RETRIEVAL_RERANK_TOP_N: int = Field(default=5)    # chunks kept after re-ranking
     RETRIEVAL_SCORE_THRESHOLD: float = Field(default=-1000.0)  # cross-encoder minimum score
 
+    # Toggleable cross-encoder re-ranker. Default True (keeps current behaviour).
+    # Set ENABLE_RERANKER=false on RAM-constrained deployments (e.g. Render's
+    # free tier) — when disabled the ~85MB cross-encoder model is never loaded
+    # and retrieval returns the RRF-fused results directly.
+    enable_reranker: bool = Field(default=True)
+
     # --- LLM generation ---
     LLM_TEMPERATURE: float = Field(default=0.1)
     LLM_MAX_TOKENS: int = Field(default=2048)

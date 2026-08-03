@@ -1,0 +1,30 @@
+# render.yaml — Render blueprint for a NATIVE PYTHON web service (NOT Docker).
+#
+# The Dockerfile in this repo is for local Docker Desktop use only and is
+# intentionally NOT used by Render. Render builds with pip + uvicorn directly.
+#
+# Usage: connect this GitHub repo to Render → "New → Blueprint" and select
+# this file, or create a Web Service manually using the same values below.
+# Manual dashboard steps are in DEPLOYMENT.md.
+
+services:
+  - type: web
+    name: docchat-rag
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      # Secrets — set these in the Render dashboard at deploy time; never
+      # commit real values (sync: false marks them as dashboard-provided).
+      - key: GROQ_API_KEY
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      # RAM-constrained free tier (512MB): the cross-encoder re-ranker pulls
+      # in torch/sentence-transformers (~500MB RSS), so it must stay off here.
+      # Local runs default it back on (see backend/core/config.py).
+      - key: ENABLE_RERANKER
+        value: "false"

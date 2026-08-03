@@ -1,0 +1,10 @@
+# This folder holds the fixed source documents (PDF/DOCX) that the Telegram
+# bot ingests automatically on startup (backend/startup_ingest.py).
+#
+# Drop your real files here, e.g.:
+#   data/bot_documents/my_manual.pdf
+#   data/bot_documents/policy_doc.docx
+#
+# The .gitkeep placeholder keeps this folder tracked in git so it ships with
+# the repo (and with the Render deployment). Replace/remove it once you've
+# added your documents.

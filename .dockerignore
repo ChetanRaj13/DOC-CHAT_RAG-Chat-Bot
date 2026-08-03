@@ -16,8 +16,14 @@ venv/
 env/
 
 # ── Runtime data ─────────────────────────────────────────────────────────────
-# Mounted as volumes at runtime — not part of the image.
-data/
+# data/* excludes the runtime subfolders (vectorstore, sqlite, logs, uploads) —
+# these are mounted as volumes / gitignored and must not bloat the image.
+# The exception below re-includes data/bot_documents/ — the fixed source
+# PDFs/DOCXes the Telegram bot ingests at startup — so they ARE bundled.
+# (Note: must be `data/*` + `!data/bot_documents/`, not `data/` + exception —
+# Docker can't re-include a child of an excluded directory.)
+data/*
+!data/bot_documents/
 
 # ── Python cache ─────────────────────────────────────────────────────────────
 __pycache__/
