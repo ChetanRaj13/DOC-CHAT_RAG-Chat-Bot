@@ -16,10 +16,10 @@ A production-ready **Retrieval-Augmented Generation (RAG)** system that lets you
 - Hard short-circuit when nothing relevant is found — no hallucinated answers
 
 ### Hybrid Retrieval Pipeline
-- **Dense vector search** (semantic similarity via sentence-transformers)
+- **Dense vector search** (semantic similarity via `all-MiniLM-L6-v2` on ONNX Runtime)
 - **BM25 keyword search** (exact-term matching)
 - **Reciprocal Rank Fusion** — merges both result sets by rank position, not raw score
-- **Cross-encoder re-ranking** — narrows top 20 candidates to top 5 with high precision
+- **Optional cross-encoder re-ranking** — narrows top 20 candidates to top 5 with high precision; on by default locally, off on RAM-constrained deploys (`ENABLE_RERANKER=false`)
 
 ### Resume Parser & Candidate Matcher
 - Upload resumes (PDF/DOCX) — extracts name, email, phone, location, LinkedIn, education, experience, skills via LLM
@@ -48,7 +48,7 @@ FastAPI (main.py) — single server, port 8000
 ┌──────────────────────────────────────────────┐
 │              RAG Pipeline                    │
 │  Parse → Chunk → Embed → Store              │
-│  Query → Dense + BM25 → RRF → Re-rank       │
+│  Query → Dense + BM25 → RRF → [Re-rank]     │   [Re-rank] optional
 │  Prompt → Groq LLM → Cited Answer           │
 └──────────────────────────────────────────────┘
         ↓
@@ -62,10 +62,10 @@ ChromaDB (vectors) + SQLite (metadata, history, sessions, resumes)
 | Layer | Technology |
 |---|---|
 | Backend | FastAPI + Uvicorn |
-| Embeddings | sentence-transformers `all-MiniLM-L6-v2` (local CPU, free) |
+| Embeddings | `all-MiniLM-L6-v2` via fastembed / ONNX Runtime (local CPU, free) |
 | Vector DB | ChromaDB 0.5.15 (file-based) |
 | Keyword Search | BM25 (`rank_bm25`) |
-| Re-ranking | Cross-encoder `ms-marco-MiniLM-L-6-v2` |
+| Re-ranking | Cross-encoder `ms-marco-MiniLM-L-6-v2` (optional — `ENABLE_RERANKER=true`) |
 | LLM | Groq API — `openai/gpt-oss-120b` |
 | Metadata / History | SQLite via SQLAlchemy |
 | Document Parsing | PyMuPDF (PDF), python-docx (DOCX) |
@@ -95,7 +95,7 @@ rag-system/
 │   │   ├── chunker.py / cleaner.py
 │   │   └── parsers/                 # PDF + DOCX parsers
 │   ├── embeddings/
-│   │   └── sentence_transformer.py  # Embedding model singleton
+│   │   └── sentence_transformer.py  # Embedding singleton (fastembed/ONNX backend, name kept)
 │   ├── vectorstore/
 │   │   ├── chroma.py                # ChromaDB singleton
 │   │   └── ingest.py                # End-to-end ingestion entry point
@@ -103,7 +103,7 @@ rag-system/
 │   │   ├── retriever.py             # Hybrid retrieval orchestrator
 │   │   ├── fusion.py                # Reciprocal Rank Fusion
 │   │   ├── bm25_index.py
-│   │   ├── reranker.py              # Cross-encoder re-ranking
+│   │   ├── reranker.py              # Optional cross-encoder re-ranking (lazy-loaded)
 │   │   └── citations.py             # Citation extraction
 │   ├── llm/
 │   │   ├── pipeline.py              # RAGPipeline — main orchestrator
@@ -298,6 +298,27 @@ See `DOCKER_README.md` for full details including WSL2 setup on Windows.
 
 ---
 
+## Deployment (Render free tier)
+
+The Telegram bot can be deployed to Render's free tier as an always-on web
+service. `render.yaml` + `DEPLOYMENT.md` are the source of truth for the
+full walkthrough; the two things that differ from local runs:
+
+- **Native Python runtime, not Docker** — Render builds with
+  `pip install -r requirements.txt` and starts with
+  `uvicorn main:app --host 0.0.0.0 --port $PORT`.
+- **`ENABLE_RERANKER=false`** — the free tier has 512MB RAM. The cross-encoder
+  re-ranker pulls in torch + sentence-transformers (~500MB extra RSS), so it
+  stays **off** there and retrieval returns the RRF-fused results directly
+  (via the fastembed/ONNX embedder, which alone sits well under the limit).
+  Set it back to `true` on any machine with ~1GB+ free RAM to get re-ranked
+  results.
+
+Source documents for the bot live in `data/bot_documents/` (git-tracked) and
+are re-ingested on every cold start — add your PDFs there before deploying.
+
+---
+
 ## Performance
 
 Measured on a standard laptop — 8GB RAM, integrated GPU, no dedicated hardware required:
@@ -306,14 +327,14 @@ Measured on a standard laptop — 8GB RAM, integrated GPU, no dedicated hardware
 |---|---|
 | Ingestion — 68KB PDF / 4 chunks | ~1.3s |
 | End-to-end query | ~3.4s |
-| Cross-encoder re-ranking | ~92ms per pair |
-| Embedding model cold start (one-time per session) | ~9s |
+| Cross-encoder re-ranking (only when `ENABLE_RERANKER=true`) | ~92ms per pair |
+| Embedding model cold start (one-time per session) | ~1–2s (fastembed/ONNX; was ~9s with sentence-transformers) |
 
 ---
 
 ## Roadmap
 
-- [ ] Render cloud deployment (always-on Telegram bot)
+- [x] Render cloud deployment (always-on Telegram bot) — see `DEPLOYMENT.md`
 - [ ] Multi-user authentication
 - [ ] Streaming LLM responses
 - [ ] Additional file types: `.txt`, `.pptx`, `.xlsx`
