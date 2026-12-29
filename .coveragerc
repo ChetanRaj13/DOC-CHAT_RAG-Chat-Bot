@@ -1,0 +1,35 @@
+# .coveragerc — coverage configuration (moved from pyproject.toml so Vercel
+# installs dependencies from requirements.txt instead of treating the repo
+# as a uv workspace).
+#
+# Usage:
+#   pytest --cov
+#   pytest --cov --cov-report=html
+#   pytest --cov --cov-report=term-missing
+
+[run]
+source = backend
+omit =
+    */backend/**/__init__.py
+    */backend/core/logging.py
+    */backend/api/*
+    tests/*
+    frontend/*
+    venv/*
+branch = True
+
+[report]
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:
+    raise NotImplementedError
+    \.\.\.
+    pass
+    except ImportError
+fail_under = 0
+show_missing = True
+precision = 1
+
+[html]
+directory = htmlcov
+title = RAG System — Coverage Report
