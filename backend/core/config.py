@@ -1,8 +1,11 @@
 # backend/core/config.py
 
+import os
 from pydantic_settings import BaseSettings
 from pydantic import Field
 from pathlib import Path
+
+_DATA_ROOT = Path("/tmp/data") if os.getenv("VERCEL") else Path("./data")
 
 
 class Settings(BaseSettings):
@@ -18,10 +21,10 @@ class Settings(BaseSettings):
         default="all-MiniLM-L6-v2")
 
     # --- Paths ---
-    data_dir:        Path = Field(default=Path("./data"))
-    upload_dir:      Path = Field(default=Path("./data/uploads"))
-    vectorstore_dir: Path = Field(default=Path("./data/vectorstore"))
-    sqlite_path:     Path = Field(default=Path("./data/sqlite/rag.db"))
+    data_dir:        Path = Field(default=_DATA_ROOT)
+    upload_dir:      Path = Field(default=_DATA_ROOT / "uploads")
+    vectorstore_dir: Path = Field(default=_DATA_ROOT / "vectorstore")
+    sqlite_path:     Path = Field(default=_DATA_ROOT / "sqlite" / "rag.db")
 
     # --- Ingestion ---
     max_file_size_mb: int   = Field(default=50)

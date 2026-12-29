@@ -33,9 +33,8 @@ from backend.memory.documents import DocumentRegistry
 from backend.vectorstore.ingest import ingest_file
 
 # Folder that contains your fixed, pre-loaded source documents.
-# Path is relative to project root — create this folder and drop
-# your PDFs/DOCXes into it before deploying.
-BOT_DOCUMENTS_DIR = Path("data/bot_documents")
+# Resolved relative to repo root so it works regardless of cwd.
+BOT_DOCUMENTS_DIR = Path(__file__).resolve().parent.parent / "data" / "bot_documents"
 
 # The user_id used throughout the bot — same as in telegram.py
 BOT_USER_ID = "default_user"

@@ -14,6 +14,7 @@
 #   producing near-identical embeddings (same model, same weights).
 
 from __future__ import annotations
+import os
 from typing import Optional
 
 from fastembed import TextEmbedding
@@ -42,7 +43,13 @@ class SentenceTransformerEmbedder(BaseEmbedder):
         logger.info(f"Loading ONNX embedding model: {model_name}")
         # lazy_load=True (fastembed default): the model file is only loaded
         # into memory on the first embed call, keeping boot RSS minimal.
-        self._model = TextEmbedding(model_name=model_name)
+        cache_dir = os.getenv("FASTEMBED_CACHE_PATH") or (
+            "/tmp/fastembed_cache" if os.getenv("VERCEL") else None
+        )
+        kwargs = {"model_name": model_name}
+        if cache_dir:
+            kwargs["cache_dir"] = cache_dir
+        self._model = TextEmbedding(**kwargs)
         self._dim: Optional[int] = None
         logger.info("ONNX embedding model registered")
 
