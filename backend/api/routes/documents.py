@@ -20,6 +20,7 @@ from typing import List, Optional
 from pathlib import Path
 
 from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -27,6 +28,7 @@ from backend.core.logging import logger
 from backend.core.config import settings
 from backend.memory.db import init_db
 from backend.memory.documents import DocumentRegistry
+from backend.startup_ingest import run_startup_ingest
 from backend.vectorstore.ingest import ingest_file
 from backend.vectorstore.chroma import get_vector_store
 
@@ -83,6 +85,7 @@ async def list_documents():
     Return all documents for the current user, newest first.
     Called by the React sidebar on mount and after every upload/delete.
     """
+    await run_in_threadpool(run_startup_ingest)
     registry = _get_registry()
     records  = registry.list_documents(USER_ID)
     return [_record_to_response(r) for r in records]

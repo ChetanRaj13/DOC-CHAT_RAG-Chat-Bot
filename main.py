@@ -13,6 +13,7 @@ Architecture:
   All on localhost:8000, zero CORS issues.
 """
 
+import os
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -37,7 +38,10 @@ app.include_router(telegram.router)
 
 @app.on_event("startup")
 async def startup_event():
-    run_startup_ingest()
+    # On Vercel, ASGI init has a 30s timeout and embedding bundled PDFs takes
+    # ~32s on a cold container, so routes trigger run_startup_ingest() lazily.
+    if not os.getenv("VERCEL"):
+        run_startup_ingest()
 
 
 # ── Serve React frontend ──────────────────────────────────────────────────────

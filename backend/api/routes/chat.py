@@ -17,9 +17,11 @@ from __future__ import annotations
 from typing import List, Optional
 from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException
+from fastapi.concurrency import run_in_threadpool
 
 from backend.core.logging import logger
 from backend.llm.pipeline import RAGPipeline
+from backend.startup_ingest import run_startup_ingest
 
 router = APIRouter(tags=["chat"])
 
@@ -88,6 +90,7 @@ async def chat(request: ChatRequest):
         f"document_ids={request.document_ids}"
     )
 
+    await run_in_threadpool(run_startup_ingest)
     pipeline = _get_pipeline()
 
     # generate_answer() never raises — errors come back as is_error=True

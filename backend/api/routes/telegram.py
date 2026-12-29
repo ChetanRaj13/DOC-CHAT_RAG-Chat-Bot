@@ -34,10 +34,12 @@ import time
 import httpx
 
 from fastapi import APIRouter, Request, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from backend.core.logging import logger
 from backend.core.config import settings
+from backend.startup_ingest import run_startup_ingest
 
 router = APIRouter(tags=["telegram"])
 
@@ -273,6 +275,7 @@ async def telegram_webhook(request: Request):
     session_id = f"telegram-{chat_id}"
 
     try:
+        await run_in_threadpool(run_startup_ingest)
         pipeline = _get_pipeline()
         response = pipeline.generate_answer(
             query=      text,
